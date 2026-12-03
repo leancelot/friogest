@@ -1,0 +1,195 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['BOVINO', 'SUINO', 'AVES', 'EMBUTIDOS', 'MIUDOS', 'OUTROS'];
+    }
+
+    function isValidUnit(unit) {
+      return unit in ['KG', 'CAIXA', 'FARDO'];
+    }
+
+    function isValidBatchStatus(status) {
+      return status in ['ACTIVE', 'DEPLETED', 'DISCARDED'];
+    }
+
+    function isValidMovementType(t) {
+      return t in ['ENTRY', 'EXIT'];
+    }
+
+    function isValidMovementReason(r) {
+      return r in ['RECEBIMENTO', 'NFE_IMPORT', 'VENDA', 'DESOSSA', 'PERDA', 'AJUSTE'];
+    }
+
+    function isValidProduct(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.internalCode is string && data.internalCode.size() >= 1 && data.internalCode.size() <= 32 &&
+             data.barcode is string && data.barcode.size() <= 64 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.defaultUnit is string && isValidUnit(data.defaultUnit) &&
+             data.idealTempMin is number && data.idealTempMin >= -40 && data.idealTempMin <= 25 &&
+             data.idealTempMax is number && data.idealTempMax >= data.idealTempMin && data.idealTempMax <= 30 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBatch(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             data.internalCode is string && data.internalCode.size() >= 1 && data.internalCode.size() <= 32 &&
+             data.productBarcode is string && data.productBarcode.size() <= 64 &&
+             data.boxTrackingCode is string && data.boxTrackingCode.size() <= 128 &&
+             data.lotNumber is string && data.lotNumber.size() >= 1 && data.lotNumber.size() <= 64 &&
+             data.expiryDateMillis is int && data.expiryDateMillis >= 0 &&
+             data.arrivalTempCelsius is number && data.arrivalTempCelsius >= -50 && data.arrivalTempCelsius <= 50 &&
+             data.weightKg is number && data.weightKg >= 0 &&
+             data.initialWeightKg is number && data.initialWeightKg >= 0 &&
+             data.boxCount is int && data.boxCount >= 0 &&
+             data.initialBoxCount is int && data.initialBoxCount >= 0 &&
+             data.baleCount is int && data.baleCount >= 0 &&
+             data.initialBaleCount is int && data.initialBaleCount >= 0 &&
+             data.receivedBy is string && data.receivedBy.size() >= 1 && data.receivedBy.size() <= 80 &&
+             data.receivedAtMillis is int && data.receivedAtMillis > 0 &&
+             data.supplierName is string && data.supplierName.size() <= 120 &&
+             data.invoiceNumber is string && data.invoiceNumber.size() <= 64 &&
+             data.status is string && isValidBatchStatus(data.status) &&
+             data.notifiedThresholds is list && data.notifiedThresholds.size() <= 10 &&
+             (data.notifiedThresholds.size() == 0 || data.notifiedThresholds[0] is int) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMovement(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.batchId is string && data.batchId.size() >= 1 && data.batchId.size() <= 128 &&
+             data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             data.internalCode is string && data.internalCode.size() >= 1 && data.internalCode.size() <= 32 &&
+             data.lotNumber is string && data.lotNumber.size() >= 1 && data.lotNumber.size() <= 64 &&
+             data.movementType is string && isValidMovementType(data.movementType) &&
+             data.reason is string && isValidMovementReason(data.reason) &&
+             data.deltaKg is number &&
+             data.deltaBoxes is int &&
+             data.deltaBales is int &&
+             data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 80 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.timestampMillis is int && data.timestampMillis > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      match /products/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'internalCode', 'barcode', 'name', 'category',
+                           'defaultUnit', 'idealTempMin', 'idealTempMax', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'internalCode', 'barcode', 'name', 'category',
+                           'defaultUnit', 'idealTempMin', 'idealTempMax', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProduct(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'internalCode', 'barcode', 'name', 'category',
+                           'defaultUnit', 'idealTempMin', 'idealTempMax', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /batches/{batchId} {
+        allow get: if isOwner(userId) && isValidId(batchId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(batchId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'productId', 'productName', 'internalCode', 'productBarcode',
+                           'boxTrackingCode', 'lotNumber', 'expiryDateMillis', 'arrivalTempCelsius',
+                           'weightKg', 'initialWeightKg', 'boxCount', 'initialBoxCount',
+                           'baleCount', 'initialBaleCount', 'receivedBy', 'receivedAtMillis',
+                           'supplierName', 'invoiceNumber', 'status', 'notifiedThresholds',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'productId', 'productName', 'internalCode', 'productBarcode',
+                           'boxTrackingCode', 'lotNumber', 'expiryDateMillis', 'arrivalTempCelsius',
+                           'weightKg', 'initialWeightKg', 'boxCount', 'initialBoxCount',
+                           'baleCount', 'initialBaleCount', 'receivedBy', 'receivedAtMillis',
+                           'supplierName', 'invoiceNumber', 'status', 'notifiedThresholds',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBatch(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(batchId) &&
+                         isValidBatch(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Stock adjustment / exit / detail edit
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'productName', 'internalCode', 'productBarcode', 'boxTrackingCode',
+                             'lotNumber', 'expiryDateMillis', 'arrivalTempCelsius',
+                             'weightKg', 'boxCount', 'baleCount', 'supplierName',
+                             'invoiceNumber', 'status', 'notifiedThresholds', 'updatedAt'
+                           ])
+                         );
+        allow delete: if isOwner(userId) && isValidId(batchId);
+      }
+
+      match /movements/{movementId} {
+        allow get: if isOwner(userId) && isValidId(movementId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(movementId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'batchId', 'productId', 'productName', 'internalCode',
+                           'lotNumber', 'movementType', 'reason', 'deltaKg', 'deltaBoxes',
+                           'deltaBales', 'operatorName', 'notes', 'timestampMillis', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'batchId', 'productId', 'productName', 'internalCode',
+                           'lotNumber', 'movementType', 'reason', 'deltaKg', 'deltaBoxes',
+                           'deltaBales', 'operatorName', 'notes', 'timestampMillis', 'createdAt'
+                         ]) &&
+                         isValidMovement(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(movementId);
+      }
+    }
+  }
+}

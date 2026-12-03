@@ -1,0 +1,6 @@
+{
+  "name": "FrioGest",
+  "description": "Gestão de estoque de câmara fria para açougue com leitor de código de barras, importação de NF-e, sincronização em tempo real, backup no Google Drive e alertas de validade.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

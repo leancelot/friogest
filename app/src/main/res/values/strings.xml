@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">FrioGest</string>
+    <string name="app_tagline">Controle Visual de Câmara Fria</string>
+    <string name="nav_dashboard">Painel</string>
+    <string name="nav_inventory">Estoque</string>
+    <string name="nav_reports">Relatórios</string>
+    <string name="nav_sync">Nuvem</string>
+    <string name="sign_in_google">Entrar com Google</string>
+    <string name="sign_out">Sair da conta</string>
+    <string name="channel_expiry_name">Alertas de Validade</string>
+    <string name="channel_expiry_desc">Notificações para lotes vencidos ou próximos do vencimento (3, 7, 15 e 30 dias).</string>
+    <string name="search_hint">Buscar por nome, cód. interno ou barras</string>
+    <string name="cd_scan_barcode">Escanear código de barras</string>
+    <string name="cd_cold_room_hero">Ilustração da câmara fria organizada</string>
+    <string name="cd_empty_freezer">Prateleira refrigerada vazia</string>
+    <string name="cd_add_entry">Registrar nova entrada</string>
+    <string name="cd_close">Fechar</string>
+    <string name="cd_torch">Alternar lanterna</string>
+    <string name="cd_back">Voltar</string>
+</resources>

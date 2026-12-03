@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Catálogo de carnes e insumos do açougue com código interno e código de barras.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID do usuário proprietário."
+        },
+        "internalCode": {
+          "type": "string",
+          "description": "Código interno do corte no açougue (ex.: AC-001)."
+        },
+        "barcode": {
+          "type": "string",
+          "description": "Código de barras EAN/GTIN do produto."
+        },
+        "name": {
+          "type": "string",
+          "description": "Nome do corte ou produto."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["BOVINO", "SUINO", "AVES", "EMBUTIDOS", "MIUDOS", "OUTROS"]
+        },
+        "defaultUnit": {
+          "type": "string",
+          "enum": ["KG", "CAIXA", "FARDO"]
+        },
+        "idealTempMin": {
+          "type": "number",
+          "description": "Temperatura mínima ideal em graus Celsius."
+        },
+        "idealTempMax": {
+          "type": "number",
+          "description": "Temperatura máxima ideal em graus Celsius."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "internalCode",
+        "barcode",
+        "name",
+        "category",
+        "defaultUnit",
+        "idealTempMin",
+        "idealTempMax",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MeatBatch": {
+      "title": "MeatBatch",
+      "description": "Lote de carne armazenado na câmara fria com validade, temperatura de chegada, kg, caixas, fardos e conferente.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "productId": {
+          "type": "string"
+        },
+        "productName": {
+          "type": "string"
+        },
+        "internalCode": {
+          "type": "string"
+        },
+        "productBarcode": {
+          "type": "string"
+        },
+        "boxTrackingCode": {
+          "type": "string"
+        },
+        "lotNumber": {
+          "type": "string"
+        },
+        "expiryDateMillis": {
+          "type": "integer"
+        },
+        "arrivalTempCelsius": {
+          "type": "number"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "initialWeightKg": {
+          "type": "number"
+        },
+        "boxCount": {
+          "type": "integer"
+        },
+        "initialBoxCount": {
+          "type": "integer"
+        },
+        "baleCount": {
+          "type": "integer"
+        },
+        "initialBaleCount": {
+          "type": "integer"
+        },
+        "receivedBy": {
+          "type": "string"
+        },
+        "receivedAtMillis": {
+          "type": "integer"
+        },
+        "supplierName": {
+          "type": "string"
+        },
+        "invoiceNumber": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "DEPLETED", "DISCARDED"]
+        },
+        "notifiedThresholds": {
+          "type": "array",
+          "description": "Marcos em dias já notificados (30, 15, 7, 3, 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "productId",
+        "productName",
+        "internalCode",
+        "productBarcode",
+        "boxTrackingCode",
+        "lotNumber",
+        "expiryDateMillis",
+        "arrivalTempCelsius",
+        "weightKg",
+        "initialWeightKg",
+        "boxCount",
+        "initialBoxCount",
+        "baleCount",
+        "initialBaleCount",
+        "receivedBy",
+        "receivedAtMillis",
+        "supplierName",
+        "invoiceNumber",
+        "status",
+        "notifiedThresholds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Registro histórico de entrada ou baixa de estoque por lote.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "batchId": {
+          "type": "string"
+        },
+        "productId": {
+          "type": "string"
+        },
+        "productName": {
+          "type": "string"
+        },
+        "internalCode": {
+          "type": "string"
+        },
+        "lotNumber": {
+          "type": "string"
+        },
+        "movementType": {
+          "type": "string",
+          "enum": ["ENTRY", "EXIT"]
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["RECEBIMENTO", "NFE_IMPORT", "VENDA", "DESOSSA", "PERDA", "AJUSTE"]
+        },
+        "deltaKg": {
+          "type": "number"
+        },
+        "deltaBoxes": {
+          "type": "integer"
+        },
+        "deltaBales": {
+          "type": "integer"
+        },
+        "operatorName": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "timestampMillis": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "batchId",
+        "productId",
+        "productName",
+        "internalCode",
+        "lotNumber",
+        "movementType",
+        "reason",
+        "deltaKg",
+        "deltaBoxes",
+        "deltaBales",
+        "operatorName",
+        "notes",
+        "timestampMillis",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo de cortes e códigos internos do açougue por usuário."
+    },
+    "/users/{userId}/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/MeatBatch" },
+      "description": "Lotes em câmara fria pertencentes ao usuário autenticado."
+    },
+    "/users/{userId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Histórico de entradas e baixas de estoque do usuário autenticado."
+    }
+  }
+}
