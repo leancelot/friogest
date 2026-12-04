@@ -59,6 +59,21 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Restore google-services.json (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "app/google-services.json já presente no repositório."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::warning::app/google-services.json não encontrado (defina o secret GOOGLE_SERVICES_JSON ou GOOGLE_SERVICES_JSON_BASE64 no GitHub se quiser Firebase ativo no APK gerado pelo CI)."
+          fi
+
       - name: Grant execute permission for Gradle wrapper
         run: chmod +x gradlew
 
@@ -129,6 +144,21 @@ jobs:
         run: |
           if [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+
+      - name: Restore google-services.json (optional secret)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "app/google-services.json já presente no repositório."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::warning::app/google-services.json não encontrado (defina o secret GOOGLE_SERVICES_JSON ou GOOGLE_SERVICES_JSON_BASE64 no GitHub se quiser Firebase ativo no APK gerado pelo CI)."
           fi
 
       - name: Grant execute permission for Gradle wrapper
