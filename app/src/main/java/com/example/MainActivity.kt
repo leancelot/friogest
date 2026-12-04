@@ -54,6 +54,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,11 +77,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
+import com.example.auth.authStateFlowSafe
+import com.example.auth.currentFirebaseUserOrNull
 import com.example.auth.signOut
 import com.example.data.drive.GoogleDriveSyncService
 import com.example.data.firebase.FirestoreProvider
 import com.example.data.firebase.configureAppCheck
+import com.example.data.firebase.isFirebaseInitialized
 import com.example.data.model.MeatBatch
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.data.repository.InventoryRepository
@@ -103,9 +106,6 @@ import com.example.ui.viewmodel.ImportNfeViewModel
 import com.example.ui.viewmodel.InventoryDashboardData
 import com.example.ui.viewmodel.InventoryViewModel
 import com.example.ui.viewmodel.UiState
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 
 private object Routes {
     const val DASHBOARD = "dashboard"
@@ -144,32 +144,69 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class AppSession(
+    val uid: String,
+    val email: String,
+    val displayName: String,
+    val isOfflineLocalMode: Boolean
+)
+
 @Composable
 private fun FrioGestRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val firebaseConfigured = remember(context) { isFirebaseInitialized(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+    val currentUser by remember(context, firebaseConfigured) {
+        authStateFlowSafe(context)
+    }.collectAsStateWithLifecycle(initialValue = currentFirebaseUserOrNull(context))
+    var offlineModeEnabled by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {},
-            onUnauthenticated = {},
-            scope = scope
-        )
+    LaunchedEffect(firebaseConfigured) {
+        if (firebaseConfigured) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+    val activeSession: AppSession? = when {
+        currentUser != null -> {
+            val u = currentUser!!
+            AppSession(
+                uid = u.uid,
+                email = u.email.orEmpty(),
+                displayName = u.displayName.orEmpty(),
+                isOfflineLocalMode = false
+            )
+        }
+        !firebaseConfigured && offlineModeEnabled -> AppSession(
+            uid = "offline_local",
+            email = "Modo Offline Local (no aparelho)",
+            displayName = "Câmara Fria Local",
+            isOfflineLocalMode = true
+        )
+        else -> null
+    }
+
+    if (activeSession == null) {
+        AuthScreen(
+            firebaseConfigured = firebaseConfigured,
+            onAuthSuccess = {},
+            onEnterOfflineMode = { offlineModeEnabled = true }
+        )
     } else {
-        key(user.uid) {
+        key(activeSession.uid) {
             AuthenticatedAppShell(
-                user = user,
-                credentialManager = credentialManager
+                session = activeSession,
+                credentialManager = credentialManager,
+                onExitOfflineMode = { offlineModeEnabled = false }
             )
         }
     }
@@ -178,8 +215,9 @@ private fun FrioGestRoot() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedAppShell(
-    user: FirebaseUser,
-    credentialManager: CredentialManager
+    session: AppSession,
+    credentialManager: CredentialManager?,
+    onExitOfflineMode: () -> Unit
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -188,48 +226,54 @@ private fun AuthenticatedAppShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val driveService = remember(appContext) { GoogleDriveSyncService(appContext) }
-    val repository = remember(appContext) {
-        InventoryRepository(FirestoreProvider.getDatabase(appContext), appContext)
+    val repository = remember(appContext, session.isOfflineLocalMode) {
+        if (session.isOfflineLocalMode) {
+            InventoryRepository(db = null, appContext = appContext)
+        } else {
+            InventoryRepository(FirestoreProvider.getDatabase(appContext), appContext)
+        }
     }
     val prefsRepository = remember(appContext) { AppPreferencesRepository(appContext) }
 
     val inventoryViewModel: InventoryViewModel = viewModel(
-        key = "inv_${user.uid}",
+        key = "inv_${session.uid}",
         factory = viewModelFactory {
             initializer {
                 InventoryViewModel(
                     repository = repository,
                     prefsRepository = prefsRepository,
-                    currentUserId = user.uid,
-                    onTriggerExpiryWorker = { ExpiryAlertWorker.runImmediateCheck(appContext) }
+                    currentUserId = session.uid,
+                    onTriggerExpiryWorker = {
+                        runCatching { ExpiryAlertWorker.runImmediateCheck(appContext) }
+                    }
                 )
             }
         }
     )
 
     val importNfeViewModel: ImportNfeViewModel = viewModel(
-        key = "nfe_${user.uid}",
+        key = "nfe_${session.uid}",
         factory = viewModelFactory {
             initializer { ImportNfeViewModel() }
         }
     )
 
     val driveSyncViewModel: DriveSyncViewModel = viewModel(
-        key = "drv_${user.uid}",
+        key = "drv_${session.uid}",
         factory = viewModelFactory {
             initializer {
                 DriveSyncViewModel(
                     driveService = driveService,
                     inventoryRepository = repository,
                     prefsRepository = prefsRepository,
-                    currentUserId = user.uid
+                    currentUserId = session.uid
                 )
             }
         }
     )
 
-    LaunchedEffect(user.uid) {
-        ExpiryAlertWorker.schedulePeriodic(appContext)
+    LaunchedEffect(session.uid) {
+        runCatching { ExpiryAlertWorker.schedulePeriodic(appContext) }
     }
 
     val uiState by inventoryViewModel.uiState.collectAsStateWithLifecycle()
@@ -469,8 +513,8 @@ private fun AuthenticatedAppShell(
                         StateContent(uiState = uiState) { data ->
                             CloudAndAlertsScreen(
                                 data = data,
-                                userEmail = user.email.orEmpty(),
-                                userName = user.displayName.orEmpty(),
+                                userEmail = session.email,
+                                userName = session.displayName,
                                 driveState = driveState,
                                 onBackupNow = { driveSyncViewModel.backupNow(data.products, data.allBatches) },
                                 onRefreshDrive = driveSyncViewModel::connectAndLoadFiles,
@@ -479,7 +523,15 @@ private fun AuthenticatedAppShell(
                                 onCheckAlertsNow = inventoryViewModel::triggerExpiryCheckNow,
                                 onSaveOperatorName = inventoryViewModel::updateOperatorName,
                                 onSignOut = {
-                                    signOut(credentialManager = credentialManager, scope = scope)
+                                    if (session.isOfflineLocalMode) {
+                                        onExitOfflineMode()
+                                    } else {
+                                        signOut(
+                                            context = appContext,
+                                            credentialManager = credentialManager,
+                                            scope = scope
+                                        )
+                                    }
                                 }
                             )
                         }

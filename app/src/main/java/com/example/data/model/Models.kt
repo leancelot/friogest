@@ -246,11 +246,12 @@ enum class SyncConnectionState {
 data class SyncMetadataUi(
     val hasPendingWrites: Boolean = false,
     val fromCache: Boolean = false,
-    val deviceOnline: Boolean = true
+    val deviceOnline: Boolean = true,
+    val localOnly: Boolean = false
 ) {
     val state: SyncConnectionState
         get() = when {
-            !deviceOnline -> SyncConnectionState.OFFLINE_LOCAL
+            localOnly || !deviceOnline -> SyncConnectionState.OFFLINE_LOCAL
             hasPendingWrites -> SyncConnectionState.SYNCING_PENDING
             else -> SyncConnectionState.ONLINE_SYNCED
         }

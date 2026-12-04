@@ -7,6 +7,8 @@ import android.net.NetworkCapabilities
 import com.example.data.firebase.FirestoreProvider
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.firebase.isFirebaseInitialized
+import com.example.data.local.LocalOfflineInventoryStore
 import com.example.data.model.BatchStatus
 import com.example.data.model.DraftImportItem
 import com.example.data.model.MeatBatch
@@ -46,78 +48,94 @@ data class BatchesSnapshotResult(
 )
 
 class InventoryRepository(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val appContext: Context,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = if (db != null) runCatching { Firebase.auth }.getOrNull() else null,
+    private val localStore: LocalOfflineInventoryStore? = if (db == null) LocalOfflineInventoryStore.getInstance(appContext) else null
 ) {
     constructor(context: Context) : this(
-        db = FirestoreProvider.getDatabase(context),
+        db = if (isFirebaseInitialized(context)) FirestoreProvider.getDatabase(context) else null,
         appContext = context.applicationContext
     )
 
+    private val isLocalOnly: Boolean
+        get() = db == null || localStore != null
+
+    private fun requireFirestore(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firestore indisponível em modo offline local.")
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
+        auth?.currentUser?.uid
             ?: throw IllegalStateException("Usuário precisa estar conectado com Google para acessar a nuvem.")
 
-    private fun usersCollection(uid: String) = db.collection("users").document(uid)
+    private fun usersCollection(uid: String) = requireFirestore().collection("users").document(uid)
 
-    fun observeProducts(userId: String): Flow<List<Product>> = flow {
-        val path = "users/$userId/products"
-        emitAll(
-            usersCollection(userId).collection("products")
-                .orderBy("name", Query.Direction.ASCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        Product::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, OperationType.LIST, path, userId)
-                }
-        )
-    }
-
-    fun observeBatchesWithMetadata(userId: String): Flow<BatchesSnapshotResult> = flow {
-        val path = "users/$userId/batches"
-        emitAll(
-            usersCollection(userId).collection("batches")
-                .orderBy("expiryDateMillis", Query.Direction.ASCENDING)
-                .snapshots(MetadataChanges.INCLUDE)
-                .map { snapshot ->
-                    BatchesSnapshotResult(
-                        batches = snapshot.toObjects(
-                            MeatBatch::class.java,
+    fun observeProducts(userId: String): Flow<List<Product>> {
+        localStore?.let { return it.observeProducts() }
+        return flow {
+            val path = "users/$userId/products"
+            emitAll(
+                usersCollection(userId).collection("products")
+                    .orderBy("name", Query.Direction.ASCENDING)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            Product::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ),
-                        hasPendingWrites = snapshot.metadata.hasPendingWrites(),
-                        isFromCache = snapshot.metadata.isFromCache
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, OperationType.LIST, path, userId)
-                }
-        )
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, OperationType.LIST, path, userId)
+                    }
+            )
+        }
     }
 
-    fun observeMovements(userId: String): Flow<List<StockMovement>> = flow {
-        val path = "users/$userId/movements"
-        emitAll(
-            usersCollection(userId).collection("movements")
-                .orderBy("timestampMillis", Query.Direction.DESCENDING)
-                .limit(200)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        StockMovement::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                }
-                .catch { error ->
-                    handleFlowError(error, OperationType.LIST, path, userId)
-                }
-        )
+    fun observeBatchesWithMetadata(userId: String): Flow<BatchesSnapshotResult> {
+        localStore?.let { return it.observeBatchesWithMetadata() }
+        return flow {
+            val path = "users/$userId/batches"
+            emitAll(
+                usersCollection(userId).collection("batches")
+                    .orderBy("expiryDateMillis", Query.Direction.ASCENDING)
+                    .snapshots(MetadataChanges.INCLUDE)
+                    .map { snapshot ->
+                        BatchesSnapshotResult(
+                            batches = snapshot.toObjects(
+                                MeatBatch::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ),
+                            hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                            isFromCache = snapshot.metadata.isFromCache
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, OperationType.LIST, path, userId)
+                    }
+            )
+        }
+    }
+
+    fun observeMovements(userId: String): Flow<List<StockMovement>> {
+        localStore?.let { return it.observeMovements() }
+        return flow {
+            val path = "users/$userId/movements"
+            emitAll(
+                usersCollection(userId).collection("movements")
+                    .orderBy("timestampMillis", Query.Direction.DESCENDING)
+                    .limit(200)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(
+                            StockMovement::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }
+                    .catch { error ->
+                        handleFlowError(error, OperationType.LIST, path, userId)
+                    }
+            )
+        }
     }
 
     fun observeDeviceOnline(): Flow<Boolean> = callbackFlow {
@@ -141,8 +159,17 @@ class InventoryRepository(
                 trySend(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
             }
         }
-        cm.registerDefaultNetworkCallback(callback)
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+        var registered = false
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            registered = true
+        } catch (_: Exception) {
+        }
+        awaitClose {
+            if (registered) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
     }
 
     fun observeSyncMetadata(userId: String): Flow<SyncMetadataUi> =
@@ -153,10 +180,11 @@ class InventoryRepository(
             SyncMetadataUi(
                 hasPendingWrites = pending,
                 fromCache = cached,
-                deviceOnline = online
+                deviceOnline = online,
+                localOnly = isLocalOnly
             )
         }.catch {
-            emit(SyncMetadataUi(deviceOnline = false))
+            emit(SyncMetadataUi(deviceOnline = false, localOnly = isLocalOnly))
         }
 
     private fun handleFlowError(
@@ -170,7 +198,7 @@ class InventoryRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, op, path)
         }
         throw error
@@ -187,6 +215,19 @@ class InventoryRepository(
         idealTempMin: Double,
         idealTempMax: Double
     ): Result<String> {
+        localStore?.let {
+            return it.upsertProduct(
+                userId = userId,
+                existingId = existingId,
+                internalCode = internalCode,
+                barcode = barcode,
+                name = name,
+                category = category,
+                defaultUnit = defaultUnit,
+                idealTempMin = idealTempMin,
+                idealTempMax = idealTempMax
+            )
+        }
         val docId = existingId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val path = "users/$userId/products/$docId"
         return try {
@@ -258,6 +299,30 @@ class InventoryRepository(
         notes: String = "",
         saveProductToCatalog: Boolean = true
     ): Result<String> {
+        localStore?.let {
+            return it.registerBatchEntry(
+                userId = userId,
+                productId = productId,
+                productName = productName,
+                internalCode = internalCode,
+                productBarcode = productBarcode,
+                boxTrackingCode = boxTrackingCode,
+                lotNumber = lotNumber,
+                expiryDateMillis = expiryDateMillis,
+                arrivalTempCelsius = arrivalTempCelsius,
+                weightKg = weightKg,
+                boxCount = boxCount,
+                baleCount = baleCount,
+                receivedBy = receivedBy,
+                receivedAtMillis = receivedAtMillis,
+                supplierName = supplierName,
+                invoiceNumber = invoiceNumber,
+                category = category,
+                reason = reason,
+                notes = notes,
+                saveProductToCatalog = saveProductToCatalog
+            )
+        }
         val batchId = UUID.randomUUID().toString()
         val path = "users/$userId/batches/$batchId"
         return try {
@@ -288,7 +353,7 @@ class InventoryRepository(
             val safeExpiry = expiryDateMillis.coerceAtLeast(0L)
             val safeReceivedAt = receivedAtMillis.coerceAtLeast(1L)
 
-            val writeBatch = db.batch()
+            val writeBatch = requireFirestore().batch()
             val userDoc = usersCollection(uid)
 
             if (saveProductToCatalog) {
@@ -396,6 +461,15 @@ class InventoryRepository(
         receivedAtMillis: Long,
         existingProducts: List<Product>
     ): Result<Int> {
+        localStore?.let {
+            return it.importReviewedItems(
+                userId = userId,
+                items = items,
+                receivedBy = receivedBy,
+                receivedAtMillis = receivedAtMillis,
+                existingProducts = existingProducts
+            )
+        }
         val path = "users/$userId/batches"
         return try {
             val uid = requireUserId()
@@ -406,7 +480,7 @@ class InventoryRepository(
             require(cleanReceiver.isNotEmpty()) { "Informe quem recebeu a nota fiscal." }
 
             val userDoc = usersCollection(uid)
-            val writeBatch = db.batch()
+            val writeBatch = requireFirestore().batch()
             val safeReceivedAt = receivedAtMillis.coerceAtLeast(1L)
 
             val codeToProd = existingProducts.associateBy { it.internalCode.uppercase() }.toMutableMap()
@@ -529,6 +603,18 @@ class InventoryRepository(
         operatorName: String,
         notes: String
     ): Result<Unit> {
+        localStore?.let {
+            return it.registerStockExit(
+                userId = userId,
+                batch = batch,
+                removeKg = removeKg,
+                removeBoxes = removeBoxes,
+                removeBales = removeBales,
+                reason = reason,
+                operatorName = operatorName,
+                notes = notes
+            )
+        }
         val path = "users/$userId/batches/${batch.id}"
         return try {
             val uid = requireUserId()
@@ -553,7 +639,7 @@ class InventoryRepository(
                 else -> BatchStatus.ACTIVE.name
             }
 
-            val writeBatch = db.batch()
+            val writeBatch = requireFirestore().batch()
             val userDoc = usersCollection(uid)
 
             writeBatch.update(
@@ -603,6 +689,7 @@ class InventoryRepository(
         batchId: String,
         thresholds: List<Long>
     ): Result<Unit> {
+        localStore?.let { return it.markThresholdsNotified(batchId, thresholds) }
         val path = "users/$userId/batches/$batchId"
         return try {
             val uid = requireUserId()
@@ -624,6 +711,7 @@ class InventoryRepository(
     }
 
     suspend fun deleteBatch(userId: String, batchId: String): Result<Unit> {
+        localStore?.let { return it.deleteBatch(batchId) }
         val path = "users/$userId/batches/$batchId"
         return try {
             val uid = requireUserId()
@@ -644,6 +732,7 @@ class InventoryRepository(
         products: List<Product>,
         batches: List<MeatBatch>
     ): Result<Int> {
+        localStore?.let { return it.restoreBackupData(userId, products, batches) }
         val path = "users/$userId/batches"
         return try {
             val uid = requireUserId()
@@ -651,7 +740,7 @@ class InventoryRepository(
             val userDoc = usersCollection(uid)
             val existingProductIds = userDoc.collection("products").get().await().documents.map { it.id }.toSet()
             val existingBatchIds = userDoc.collection("batches").get().await().documents.map { it.id }.toSet()
-            val writeBatch = db.batch()
+            val writeBatch = requireFirestore().batch()
             var count = 0
 
             products.take(150).forEach { p ->

@@ -10,6 +10,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.data.firebase.FirestoreProvider
+import com.example.data.firebase.isFirebaseInitialized
+import com.example.data.local.LocalOfflineInventoryStore
 import com.example.data.model.BatchStatus
 import com.example.data.model.MeatBatch
 import com.example.data.preferences.AppPreferences
@@ -28,8 +30,15 @@ class ExpiryAlertWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
         val prefs = AppPreferencesRepository(applicationContext).preferencesFlow.first()
+        if (!isFirebaseInitialized(applicationContext)) {
+            val localStore = LocalOfflineInventoryStore.getInstance(applicationContext)
+            val repo = InventoryRepository(db = null, appContext = applicationContext)
+            evaluateAndNotify(localStore.getCurrentBatches(), prefs, "offline_local", repo)
+            return Result.success()
+        }
+
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return Result.success()
         val db = FirestoreProvider.getDatabase(applicationContext)
         val repo = InventoryRepository(db, applicationContext)
 

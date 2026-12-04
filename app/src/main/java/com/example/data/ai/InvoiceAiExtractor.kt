@@ -7,6 +7,7 @@ import com.example.data.model.ExpiryClassifier
 import com.example.data.parser.NfeParseResult
 import com.example.data.parser.NfeXmlParser
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -125,6 +126,9 @@ class InvoiceAiExtractor {
     }
 
     private suspend fun executeExtraction(promptContent: Content): NfeParseResult {
+        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+            throw IllegalStateException("Leitura inteligente por IA indisponível sem google-services.json. Use XML, DANFE ou entrada manual.")
+        }
         val jsonText = runWithFallback { model ->
             val buffer = StringBuilder()
             model.generateContentStream(promptContent).collect { chunk ->
